@@ -590,6 +590,8 @@ module Asciidoctor
           end
         elsif next_line.ends_with?(']') && (m = BlockAttributeListRx.match(next_line))
           if (raw = m[1]?) && !raw.empty?
+            # Substitute attributes in the attribute list before parsing
+            raw = document.sub_attributes(raw) if raw.includes?(ATTR_REF_HEAD)
             parse_block_attribute_list(raw, attributes)
           end
           return true
@@ -621,6 +623,11 @@ module Asciidoctor
       # Simple parsing: split by comma for positional, handle key=value
       return attributes if raw.empty?
 
+      # Track if role= is explicitly set (replaces shorthand roles)
+      explicit_role = false
+      # Track if positional attr 1 was set in THIS list (not inherited)
+      has_positional1 = false
+
       if raw.includes?(',') || raw.includes?('=')
         idx = 0
         raw.split(',').each do |part|
@@ -628,29 +635,59 @@ module Asciidoctor
           if part.includes?('=')
             key, _, value = part.partition('=')
             key = key.strip
-            value = value.strip.strip('"')
+            # Handle single-quoted values
+            if value.starts_with?('\'') && value.ends_with?('\'')
+              value = value[1...-1]
+            else
+              value = value.strip.strip('"')
+            end
+            # Ignore attribute with value None (unquoted)
+            next if value == "None"
+            # Track explicit role= assignment
+            explicit_role = true if key == "role"
             attributes[key] = value
           else
             idx += 1
+            # Strip surrounding quotes from positional attributes
+            if (part.starts_with?('"') && part.ends_with?('"')) || (part.starts_with?('\'') && part.ends_with?('\'')
+              )
+              part = part[1...-1]
+            end
             attributes[idx.to_s] = part
+            has_positional1 = true if idx == 1
           end
         end
       else
         attributes["1"] = raw
+        has_positional1 = true
       end
 
       # Parse style attribute (shorthand: style#id.role%option)
-      if (raw_style = attributes["1"]?) && !raw_style.includes?(' ')
-        parse_style_attribute(attributes)
+      # Only if positional attr 1 was set in THIS list (not inherited from previous list)
+      if has_positional1 && (raw_style = attributes["1"]?) && !raw_style.empty? && !raw_style.includes?(' ')
+        parse_style_attribute(attributes, explicit_role: explicit_role)
+      elsif explicit_role
+        # role= was explicitly set in this list: it already replaced any previous role value
+        # (the assignment attributes[key] = value above already did the replacement)
+        # But we need to handle the case where a following shorthand [.role3] should append to role=role2
+        # This is handled by parse_style_attribute with explicit_role=false in the next call
       end
 
       attributes
     end
 
     # Parse the style attribute shorthand (style#id.role%option).
-    def parse_style_attribute(attributes : Hash(String, String)) : String?
+    # explicit_role: if true, a role= was explicitly set in this attribute list,
+    #   so shorthand roles should NOT accumulate with previous roles.
+    def parse_style_attribute(attributes : Hash(String, String), explicit_role : Bool = false) : String?
       raw_style = attributes["1"]?
-      return nil unless raw_style && !raw_style.includes?(' ')
+      return nil unless raw_style && !raw_style.empty? && !raw_style.includes?(' ')
+      # Ignore 'None' as style value - delete both style and positional attribute
+      if raw_style == "None"
+        attributes.delete("style")
+        attributes.delete("1")
+        return nil
+      end
 
       name : Symbol? = nil
       accum = String::Builder.new
@@ -691,7 +728,16 @@ module Asciidoctor
 
         attributes["style"] = parsed_style if parsed_style
         attributes["id"] = parsed_id if parsed_id
-        attributes["role"] = parsed_roles.join(' ') unless parsed_roles.empty?
+        unless parsed_roles.empty?
+          # Accumulate shorthand roles with existing roles, unless explicit role= was set
+          if !explicit_role && (existing_role = attributes["role"]?) && !existing_role.empty?
+            # Merge: existing roles + new shorthand roles
+            all_roles = existing_role.split(' ') + parsed_roles
+            attributes["role"] = all_roles.uniq.join(' ')
+          else
+            attributes["role"] = parsed_roles.join(' ')
+          end
+        end
         parsed_options.each { |opt| attributes["#{opt}-option"] = "" }
         parsed_style
       else
@@ -1017,8 +1063,22 @@ module Asciidoctor
       when :example
         block = build_block(:example, ContentModel::Compound, terminator, parent, reader, attributes)
       when :quote
+        # Map positional attrs 2 and 3 to attribution and citetitle
+        if (attr2 = attributes.delete("2")) && !attributes.has_key?("attribution")
+          attributes["attribution"] = attr2
+        end
+        if (attr3 = attributes.delete("3")) && !attributes.has_key?("citetitle")
+          attributes["citetitle"] = attr3
+        end
         block = build_block(:quote, ContentModel::Compound, terminator, parent, reader, attributes)
       when :verse
+        # Map positional attrs 2 and 3 to attribution and citetitle
+        if (attr2 = attributes.delete("2")) && !attributes.has_key?("attribution")
+          attributes["attribution"] = attr2
+        end
+        if (attr3 = attributes.delete("3")) && !attributes.has_key?("citetitle")
+          attributes["citetitle"] = attr3
+        end
         block = build_block(:verse, ContentModel::Verbatim, terminator, parent, reader, attributes)
       when :stem, :latexmath, :asciimath
         block = build_block(:stem, ContentModel::Raw, terminator, parent, reader, attributes)
@@ -1045,7 +1105,10 @@ module Asciidoctor
           block.assign_caption(attributes.delete("caption"))
         end
       end
-      block.style = style || attributes["style"]?
+      # Use attributes["style"] (set by parse_style_attribute) in priority over raw style (attributes["1"])
+      # Don't assign empty string as style
+      resolved_style = attributes["style"]? || style
+      block.style = (resolved_style && !resolved_style.empty?) ? resolved_style : nil
       if (block_id = attributes["id"]?)
         block.id = block_id
       end
@@ -1108,7 +1171,9 @@ module Asciidoctor
     def initialize_section(reader : Reader, parent : AbstractBlock, attributes : Hash(String, String) = {} of String => String) : Section
       document = parent.document
       book = document.doctype == "book"
-      sect_style = attributes["1"]?
+      # Use only attributes["style"] (set by parse_style_attribute) for sect_style
+      # attributes["1"] may contain shorthand like "#custom-id" which is not a style
+      sect_style = attributes["style"]?
       sect_id, sect_reftext, sect_title, sect_level, _sect_atx = parse_section_title(reader, document, attributes["id"]?)
 
       sect_name = "section"
@@ -1825,16 +1890,28 @@ module Asciidoctor
 
       if doc
         if actual_value
+          # Apply rstrip to remove trailing whitespace
+          actual_value = actual_value.rstrip
+          # Apply attribute value substitutions (specialcharacters + attributes)
+          actual_value = doc.apply_attribute_value_subs(actual_value) unless actual_value.empty?
           if name == "leveloffset" && (actual_value.starts_with?('+') || actual_value.starts_with?('-'))
             current = (doc.attributes["leveloffset"]? || "0").to_i
             offset = actual_value.to_i
             actual_value = (current + offset).to_s
           end
-          doc.attributes[name] = actual_value
-          attrs[name] = actual_value if attrs
+          # Use set_attribute to respect overrides (no double substitution)
+          set_result = doc.set_attribute(name, actual_value)
+          if set_result
+            # Attribute was stored; get the processed value from doc.attributes
+            # NOTE: We do NOT copy the attribute into block attrs (attrs) here.
+            # In Ruby Asciidoctor, document attribute entries are stored in
+            # :attribute_entries list, not directly in block attributes.
+            # Block attributes should only contain attributes set via block metadata lines.
+            processed = doc.attributes[name]?
+            actual_value = processed if processed
+          end
         else
-          doc.attributes.delete(name)
-          attrs.try(&.delete(name))
+          doc.delete_attribute(name)
         end
       elsif attrs
         if actual_value

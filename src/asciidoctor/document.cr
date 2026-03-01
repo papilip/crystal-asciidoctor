@@ -129,6 +129,7 @@ module Asciidoctor
     @parsed : Bool
 
     # The attribute overrides (locked attributes).
+    getter attribute_overrides : Hash(String, String?)
     @attribute_overrides : Hash(String, String?)
 
     # The set of attributes modified during header processing.
@@ -744,22 +745,99 @@ module Asciidoctor
       next_section_index > 0
     end
 
-    # Set the specified attribute on the document if the name is not locked.
-    def set_attribute(name : String, value : String = "") : String?
-      return nil if attribute_locked?(name)
-      actual_value = value.empty? ? value : apply_attribute_value_subs(value)
-      if @header_attributes
-        @attributes[name] = actual_value
-      else
-        case name
-        when "backend"
-          update_backend_attributes(actual_value)
-        when "doctype"
-          update_doctype_attributes(actual_value)
-        else
-          @attributes[name] = actual_value
+    # Internal: Apply API attribute overrides, handling soft (@) and unset (!) modifiers.
+    # Locked attributes (without @) cannot be overridden by the document.
+    # Soft attributes (with @) can be overridden by the document.
+    # Unset attributes (with !) prevent the attribute from being set by the document.
+    def set_attribute_overrides(api_attrs : Hash(String, String)) : Nil
+      api_attrs.each do |raw_name, raw_value|
+        # Determine if this is a soft override (can be overridden by document)
+        soft = false
+        negate = false
+        name = raw_name
+        value = raw_value
+
+        # Check for soft modifier on name: name@ or !name@
+        if name.ends_with?('@')
+          name = name[0...-1]
+          soft = true
         end
-        @attributes_modified << name
+
+        # Check for unset modifier on name: !name or name!
+        if name.starts_with?('!')
+          name = name[1..]
+          negate = true
+        elsif name.ends_with?('!')
+          name = name[0...-1]
+          negate = true
+        end
+
+        # Check for soft modifier on value: value@
+        if !soft && value.ends_with?('@')
+          value = value[0...-1]
+          soft = true
+        end
+
+        # Check for soft unset: value is "false"
+        if value == "false" && !negate
+          # soft unset: allow document to set it
+          soft = true
+          negate = true
+        end
+
+        # Sanitize attribute name: remove invalid chars and downcase
+        name = name.gsub(InvalidAttributeNameCharsRx, "").downcase
+        # Convert hardbreaks to hardbreaks-option (like Ruby Asciidoctor document.rb:388)
+        name = "hardbreaks-option" if name == "hardbreaks"
+
+        if negate
+          if soft
+            # Soft unset: document can set it, but default is unset
+            @attributes.delete(name)
+          else
+            # Hard unset: document cannot set it
+            @attribute_overrides[name] = nil
+            @attributes.delete(name)
+          end
+        else
+          if soft
+            # Soft set: document can override it
+            @attributes[name] = value unless @attributes.has_key?(name)
+          else
+            # Hard set: document cannot override it
+            @attribute_overrides[name] = value
+            @attributes[name] = value
+          end
+        end
+      end
+    end
+
+    # Set the specified attribute on the document if the name is not locked.
+    def set_attribute(name : String, value : String = "") : String | Bool
+      return false if attribute_locked?(name)
+      actual_value = value
+      case name
+      when "backend"
+        if @header_attributes.nil?
+          # During header parsing (before finalize_header), store directly
+          @attributes[name] = actual_value
+        else
+          # After header parsing, use update_backend_attributes
+          update_backend_attributes(actual_value)
+          @attributes_modified << name
+        end
+      when "doctype"
+        if @header_attributes.nil?
+          # During header parsing (before finalize_header), store directly
+          @attributes[name] = actual_value
+        else
+          # After header parsing, use update_doctype_attributes
+          update_doctype_attributes(actual_value)
+          @attributes_modified << name
+        end
+      else
+        @attributes[name] = actual_value
+        @attributes_modified << name unless @header_attributes.nil?
       end
       actual_value
     end
@@ -827,6 +905,9 @@ module Asciidoctor
 
       if init
         attrs["outfilesuffix"] ||= DEFAULT_EXTENSIONS[new_basebackend]? || ".#{new_filetype}"
+        # Initialize doctype attributes on first load
+        attrs["doctype"] = current_doctype
+        attrs["doctype-#{current_doctype}"] = ""
       else
         unless attribute_locked?("outfilesuffix")
           attrs["outfilesuffix"] = DEFAULT_EXTENSIONS[new_basebackend]? || ".#{new_filetype}"

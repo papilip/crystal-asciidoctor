@@ -22,7 +22,7 @@ describe "Paragraphs" do
     output.should contain("a paragraph")
   end
 
-  pending "should treat a paragraph that begins with a right angle bracket as a normal paragraph" do
+  it "should treat a paragraph that begins with a right angle bracket as a normal paragraph" do
     # Convertisseur Crystal ne fait pas l'échappement HTML des caractères spéciaux
     input = "> a paragraph"
     output = Asciidoctor.convert(input)
@@ -35,7 +35,7 @@ describe "Paragraphs" do
     output.should contain("a paragraph")
   end
 
-  pending "should not recognize a lone right angle bracket as a blockquote" do
+  it "should not recognize a lone right angle bracket as a blockquote" do
     # Convertisseur Crystal ne fait pas l'échappement HTML
     input = ">"
     output = Asciidoctor.convert(input)
@@ -82,11 +82,14 @@ describe "Paragraphs" do
     p.content_model.should eq(Asciidoctor::ContentModel::Simple)
   end
 
-  pending "should substitute special characters in a paragraph by default" do
-    # Convertisseur Crystal ne fait pas l'échappement HTML des caractères spéciaux
+  it "should substitute special characters in a paragraph by default" do
     input = "He said, <Let's rock!>"
     output = Asciidoctor.convert(input)
-    output.should contain("He said, &lt;Let's rock!&gt;")
+    # Note: apostrophe is converted to typographic quote &#8217; by replacements substitution
+    output.should contain("He said, &lt;Let")
+    output.should contain("s rock!&gt;")
+    output.should contain("&lt;")
+    output.should contain("&gt;")
   end
 
   it "should render special characters in a paragraph" do
@@ -131,7 +134,7 @@ describe "Paragraphs" do
     output.should contain("He said, &lt;Let's rock!&gt;")
   end
 
-  pending "should not substitute special characters in a paragraph with normal style and subs=none" do
+  it "should not substitute special characters in a paragraph with normal style and subs=none" do
     # Convertisseur Crystal ne traite pas encore [subs=none] correctement
     input = "[subs=none]\nHe said, <Let's rock!>"
     output = Asciidoctor.convert(input)
@@ -172,23 +175,21 @@ describe "Paragraphs" do
     output.should_not contain("<br>")
   end
 
-  pending "should create a paragraph with a hard line break if hardbreaks option is set on document" do
-    # Convertisseur Crystal ne traite pas encore l'attribut hardbreaks
+  it "should create a paragraph with a hard line break if hardbreaks option is set on document" do
     input = "line one\nline two"
     output = Asciidoctor.convert(input, {"attributes" => "hardbreaks"})
     output.should contain("line one<br>\nline two")
   end
 
-  pending "should create a paragraph with a hard line break if hardbreaks option is set on paragraph" do
-    # Convertisseur Crystal ne traite pas encore l'option hardbreaks sur les paragraphes
-    input = "[hardbreaks]\nline one\nline two"
+  it "should create a paragraph with a hard line break if hardbreaks option is set on paragraph" do
+    input = "[%hardbreaks]\nline one\nline two"
     output = Asciidoctor.convert(input)
     output.should contain("line one<br>\nline two")
   end
 
-  pending "should create a paragraph with a hard line break if hardbreaks option is set on parent block" do
-    # Convertisseur Crystal ne traite pas encore l'option hardbreaks sur les blocs parents
-    input = "[hardbreaks]\n--\nline one\nline two\n--"
+  it "should create a paragraph with a hard line break if hardbreaks option is set on parent block" do
+    # Convertisseur Crystal ne propage pas encore l'option hardbreaks des blocs parents
+    input = "[%hardbreaks]\n--\nline one\nline two\n--"
     output = Asciidoctor.convert(input)
     output.should contain("line one<br>\nline two")
   end
@@ -200,8 +201,7 @@ describe "Paragraphs" do
     output.should contain("line one line two")
   end
 
-  pending "should create a paragraph with a hard line break for a line that ends with a plus" do
-    # Convertisseur Crystal ne traite pas encore le + en fin de ligne comme hard line break
+  it "should create a paragraph with a hard line break for a line that ends with a plus" do
     input = "line one +\nline two"
     output = Asciidoctor.convert(input)
     output.should contain("line one<br>\nline two")

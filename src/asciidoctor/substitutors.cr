@@ -112,18 +112,28 @@ module Asciidoctor
 
     # Commit substitutions based on content model and custom subs attribute.
     def commit_subs
-      default_subs = @default_subs
-      unless default_subs
-        default_subs = case @content_model
-                       when ContentModel::Simple
-                         [:specialcharacters, :quotes, :attributes, :replacements, :macros, :post_replacements]
-                       when ContentModel::Verbatim
-                         @context == :verse ? [:specialcharacters, :quotes, :attributes, :replacements, :macros, :post_replacements] : [:specialcharacters, :callouts]
-                       when ContentModel::Raw
-                         @context == :stem ? [:specialcharacters] : [] of Symbol
-                       else
-                         return @subs_list
-                       end
+      default_subs : Array(Symbol)
+      case @content_model
+      when ContentModel::Simple
+        default_subs = [:specialcharacters, :quotes, :attributes, :replacements, :macros, :post_replacements] of Symbol
+      when ContentModel::Verbatim
+        default_subs = @context == :verse ? ([:specialcharacters, :quotes, :attributes, :replacements, :macros, :post_replacements] of Symbol) : ([:specialcharacters, :callouts] of Symbol)
+      when ContentModel::Raw
+        default_subs = @context == :stem ? ([:specialcharacters] of Symbol) : ([] of Symbol)
+      else
+        # For Compound content model (e.g. ListItem), derive subs from @subs flags
+        if @subs != Substitution::None
+          list = [] of Symbol
+          list << :specialcharacters if @subs.includes?(Substitution::SpecialCharacters)
+          list << :quotes if @subs.includes?(Substitution::Quotes)
+          list << :attributes if @subs.includes?(Substitution::Attributes)
+          list << :replacements if @subs.includes?(Substitution::Replacements)
+          list << :macros if @subs.includes?(Substitution::Macros)
+          list << :post_replacements if @subs.includes?(Substitution::PostReplacements)
+          list << :callouts if @subs.includes?(Substitution::Callouts)
+          @subs_list = list
+        end
+        return @subs_list
       end
 
       if (custom_subs = @attributes["subs"]?)

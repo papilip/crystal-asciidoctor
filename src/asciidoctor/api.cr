@@ -1,4 +1,10 @@
 module Asciidoctor
+  # Reserved option keys that are not attribute overrides.
+  RESERVED_OPTION_KEYS = Set{
+    "standalone", "backend", "doctype", "safe", "sourcemap",
+    "attributes", "docfile", "docdir", "docname",
+  }
+
   # Public: Parse the AsciiDoc source input into a Document.
   #
   # Accepts input as a String.
@@ -8,17 +14,27 @@ module Asciidoctor
   #
   # Returns the Document
   def self.load(source : String, options : Hash(String, String) = {} of String => String) : Document
-    attrs = options.fetch("attributes", "")
-    attributes = {} of String => String
-    if attrs.is_a?(String) && !attrs.empty?
-      attrs.split(",").each do |entry|
+    # Parse the "attributes" option string if present
+    attrs_from_option = {} of String => String
+    if (attrs_str = options["attributes"]?) && !attrs_str.empty?
+      attrs_str.split(",").each do |entry|
         key, _, val = entry.partition("=")
-        attributes[key.strip] = val.strip
+        attrs_from_option[key.strip] = val.strip
       end
     end
 
-    backend = attributes.delete("backend") || options.fetch("backend", "html5")
-    doctype = attributes.delete("doctype") || options.fetch("doctype", "article")
+    # Collect all non-reserved options as attribute overrides
+    api_attrs = {} of String => String
+    options.each do |k, v|
+      api_attrs[k] = v unless RESERVED_OPTION_KEYS.includes?(k)
+    end
+    attrs_from_option.each { |k, v| api_attrs[k] = v }
+
+    # Extract backend and doctype, stripping soft modifier @ if present
+    raw_backend = options.fetch("backend", "html5")
+    backend = raw_backend.ends_with?('@') ? raw_backend[0...-1] : raw_backend
+    raw_doctype = options.fetch("doctype", "article")
+    doctype = raw_doctype.ends_with?('@') ? raw_doctype[0...-1] : raw_doctype
     standalone = options.has_key?("standalone") ? options["standalone"] != "false" : false
     safe_mode_str = options.fetch("safe", "unsafe")
     safe_mode = SafeMode.value_for_name(safe_mode_str) || SafeMode::UNSAFE
@@ -31,11 +47,36 @@ module Asciidoctor
       sourcemap: sourcemap
     )
 
+    # Initialize backend and doctype attributes
+    doc.update_backend_attributes(backend, init: true)
+    doc.update_doctype_attributes(doctype) if doctype != doc.doctype
+
     doc.attributes["standalone"] = "" if standalone
-    attributes.each { |k, v| doc.attributes[k] = v }
+
+    # Set docfile/docdir/docname if provided
+    if (docfile = options["docfile"]?)
+      doc.attributes["docfile"] = docfile
+    end
+    if (docdir = options["docdir"]?)
+      doc.attributes["docdir"] = docdir
+    end
+    if (docname = options["docname"]?)
+      doc.attributes["docname"] = docname
+    end
+
+    # Apply API attribute overrides (locked unless soft modifier @ is used)
+    doc.set_attribute_overrides(api_attrs)
+
+    # Lock backend and doctype if they were hard-set (no @ modifier)
+    unless raw_backend.ends_with?('@')
+      doc.attribute_overrides["backend"] = backend
+    end
+    unless raw_doctype.ends_with?('@')
+      doc.attribute_overrides["doctype"] = doctype
+    end
 
     # Assign converter based on backend
-    doc.converter = create_converter(backend)
+    doc.converter = doc.create_converter(backend)
 
     # Parse the document
     reader = Reader.new(source)

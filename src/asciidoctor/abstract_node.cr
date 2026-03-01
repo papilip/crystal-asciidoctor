@@ -50,9 +50,11 @@ module Asciidoctor
     # If the attribute is not found on this node, fallback_name is set,
     # and this node is not the Document node, get the value from the Document node.
     def attr(name : String, default_value : String? = nil, fallback_name : String | Bool | Nil = nil) : String?
+      # Positional attributes (numeric keys) are not accessible via attr()
+      return default_value if name.to_i? != nil
       @attributes[name]? || begin
         if fallback_name
-          lookup = fallback_name == true ? name : fallback_name.as(String)
+          lookup = (fallback_name == true || fallback_name == "true") ? name : fallback_name.as(String)
           document.attributes[lookup]? || default_value
         else
           default_value
@@ -63,17 +65,19 @@ module Asciidoctor
     # Check if the specified attribute is defined, optionally performing a
     # comparison with the expected value.
     def attr?(name : String, expected_value : String? = nil, fallback_name : String | Bool | Nil = nil) : Bool
+      # Positional attributes (numeric keys) are not accessible via attr?()
+      return false if name.to_i? != nil
       if expected_value
         expected_value == (@attributes[name]? || begin
           if fallback_name
-            lookup = fallback_name == true ? name : fallback_name.as(String)
+            lookup = (fallback_name == true || fallback_name == "true") ? name : fallback_name.as(String)
             document.attributes[lookup]?
           end
         end)
       else
         @attributes.has_key?(name) || begin
           if fallback_name
-            lookup = fallback_name == true ? name : fallback_name.as(String)
+            lookup = (fallback_name == true || fallback_name == "true") ? name : fallback_name.as(String)
             document.attributes.has_key?(lookup)
           else
             false

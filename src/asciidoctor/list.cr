@@ -109,8 +109,10 @@ module Asciidoctor
 
     # Get the String text of this ListItem with substitutions applied.
     def text : String?
-      # TODO: apply_subs(@text, @subs)
-      @text
+      @text.try do |t|
+        commit_subs
+        @subs_list.empty? ? t : apply_subs(t, @subs_list)
+      end
     end
 
     # Set the String text assigned to this ListItem.

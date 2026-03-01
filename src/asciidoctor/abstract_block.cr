@@ -244,7 +244,7 @@ module Asciidoctor
 
     # Get the String title of this Block with title substitutions applied.
     def title : String?
-      @converted_title ||= @title
+      @converted_title ||= @title.try { |t| sub_attributes(t) }
     end
 
     # Set the String block title.
